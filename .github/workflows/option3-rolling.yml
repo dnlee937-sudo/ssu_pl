@@ -1,0 +1,140 @@
+name: Option 3 longitudinal policy comparison
+on:
+  push:
+    branches: [experiments/option3-20261128]
+    paths:
+      - .github/workflows/option3-rolling.yml
+      - option3_rolling.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: option3-compute-20261128
+  cancel-in-progress: false
+env:
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NUMEXPR_NUM_THREADS: '1'
+  PYTHONPATH: .
+  PYTHONUNBUFFERED: '1'
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Confirm registered study and validate source
+        run: |
+          test -s option3_protocol.md
+          python -m py_compile option3_rolling.py
+          python verify_ch3_final.py
+          python -m unittest discover -s tests -p 'test_*.py'
+      - name: Preserve environment and verification
+        run: |
+          mkdir -p environment
+          git rev-parse HEAD > environment/code_commit.txt
+          python -VV > environment/python.txt
+          python -m pip freeze > environment/requirements.txt
+          cp validation/ch3_final_check.json option3_protocol.md environment/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: option3-rolling-preflight
+          path: environment
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+  calculate:
+    name: Rolling worker ${{ matrix.shard }}
+    needs: preflight
+    strategy:
+      max-parallel: 40
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Detect this shard checkpoint for a retry
+        id: checkpoint
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          artifact_id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"option3-rolling-shard-$SHARD\" and .expired == false) | .id")
+          echo "id=$artifact_id" >> "$GITHUB_OUTPUT"
+      - name: Restore existing results for this shard
+        if: steps.checkpoint.outputs.id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: option3-rolling-shard-${{ matrix.shard }}
+          path: results/rolling
+      - name: Execute assigned cases
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python option3_rolling.py worker --shard "$SHARD" --out results/rolling
+      - name: Preserve completed records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: option3-rolling-shard-${{ matrix.shard }}
+          path: results/rolling
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 90
+  audit:
+    needs: calculate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Recover original checked schedules from pinned run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: abc-shard-*
+          run-id: '46118031719'
+          github-token: ${{ github.token }}
+          path: previous
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: option3-rolling-shard-*
+          path: current
+      - name: Verify schedules and aggregate all 240 policy results
+        run: python option3_rolling.py audit --new current --archive previous --out tables/rolling
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: option3-rolling-audit
+          path: tables/rolling
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90

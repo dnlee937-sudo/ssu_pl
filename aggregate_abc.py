@@ -108,7 +108,7 @@ def vehicle_sha(inst):
     return hashlib.sha256(data).hexdigest()
 
 
-def replay(inst, record):
+def replay(inst, record, *, with_trajectory=False):
     cap = POLICIES[record['arm']][1]
     menu = [replace(t, kid=i) for i, t in enumerate(t for t in inst.trip_types if t.q <= cap)]
     require(record['trip_types'] == [asdict(t) for t in menu], 'transport menu differs')
@@ -144,6 +144,8 @@ def replay(inst, record):
     near(total, record['total_cost'], 'total cost')
     near(ev['trips'], record['transport_cost'], 'transport cost')
     require(ev['status'].get('released', 0) == record['normal_deliveries'], 'normal deliveries mismatch')
+    if with_trajectory:
+        return f_value, total, ck, traj
     return f_value, total
 
 
