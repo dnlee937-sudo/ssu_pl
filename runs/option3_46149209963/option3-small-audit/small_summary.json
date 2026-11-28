@@ -1,0 +1,9 @@
+{
+  "expected_states": 30,
+  "statuses": {
+    "both_proven": 30
+  },
+  "proven_both": 30,
+  "F_attained": 30,
+  "both_attained": 28
+}

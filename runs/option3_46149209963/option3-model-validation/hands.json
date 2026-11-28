@@ -1,0 +1,182 @@
+{
+  "cases": [
+    {
+      "case": "finished_waiting",
+      "expected_feasible": true,
+      "model_feasible": true,
+      "checker_feasible": true,
+      "expected_F": 180,
+      "window_F": 180,
+      "model_F": 180.0,
+      "checker_violations": [],
+      "rejected_row_groups": []
+    },
+    {
+      "case": "no_reply_release",
+      "expected_feasible": false,
+      "model_feasible": false,
+      "checker_feasible": false,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": null,
+      "checker_violations": [
+        "v0: released without customer reply",
+        "v0: released at 120 before customer pickup 1000000000"
+      ],
+      "rejected_row_groups": []
+    },
+    {
+      "case": "pickup_402",
+      "expected_feasible": false,
+      "model_feasible": false,
+      "checker_feasible": false,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": null,
+      "checker_violations": [
+        "v0: released at 402 before customer pickup 408"
+      ],
+      "rejected_row_groups": []
+    },
+    {
+      "case": "pickup_408",
+      "expected_feasible": true,
+      "model_feasible": true,
+      "checker_feasible": true,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": 0.0,
+      "checker_violations": [],
+      "rejected_row_groups": []
+    },
+    {
+      "case": "pickup_414",
+      "expected_feasible": true,
+      "model_feasible": true,
+      "checker_feasible": true,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": 0.0,
+      "checker_violations": [],
+      "rejected_row_groups": []
+    },
+    {
+      "case": "inspector_return_4_start_120",
+      "expected_feasible": false,
+      "model_feasible": false,
+      "checker_feasible": false,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": 0.0,
+      "checker_violations": [
+        "resource insp over capacity at 6 slots (first 120)",
+        "staff group insp: needs 2 persons > 1"
+      ],
+      "rejected_row_groups": [
+        "res"
+      ]
+    },
+    {
+      "case": "inspector_return_5_start_126",
+      "expected_feasible": false,
+      "model_feasible": false,
+      "checker_feasible": false,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": 0.0,
+      "checker_violations": [
+        "resource insp over capacity at 1 slots (first 126)",
+        "staff group insp: needs 2 persons > 1"
+      ],
+      "rejected_row_groups": [
+        "res"
+      ]
+    },
+    {
+      "case": "inspector_return_4_start_126",
+      "expected_feasible": true,
+      "model_feasible": true,
+      "checker_feasible": true,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": 0.0,
+      "checker_violations": [],
+      "rejected_row_groups": []
+    },
+    {
+      "case": "recovery_after_tow_3",
+      "expected_feasible": true,
+      "model_feasible": true,
+      "checker_feasible": true,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": 0.0,
+      "checker_violations": [],
+      "rejected_row_groups": []
+    },
+    {
+      "case": "recovery_after_tow_4",
+      "expected_feasible": true,
+      "model_feasible": false,
+      "checker_feasible": true,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": 0.0,
+      "checker_violations": [],
+      "rejected_row_groups": [
+        "precond"
+      ]
+    },
+    {
+      "case": "recovery_after_tow_5",
+      "expected_feasible": false,
+      "model_feasible": false,
+      "checker_feasible": false,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": 0.0,
+      "checker_violations": [
+        "v0: not at OUT when staff left for recovery"
+      ],
+      "rejected_row_groups": [
+        "precond"
+      ]
+    },
+    {
+      "case": "recovery_after_tow_6",
+      "expected_feasible": false,
+      "model_feasible": false,
+      "checker_feasible": false,
+      "expected_F": null,
+      "window_F": 0,
+      "model_F": 0.0,
+      "checker_violations": [
+        "v0: not at OUT when staff left for recovery"
+      ],
+      "rejected_row_groups": [
+        "precond"
+      ]
+    }
+  ],
+  "n_cases": 12,
+  "cross_checks_matched": 11,
+  "physical_expectations_matched": 12,
+  "boundary_differences": [
+    "recovery_after_tow_4"
+  ],
+  "standard_transfer_timing": {
+    "window_slots": [
+      108,
+      216
+    ],
+    "standard_outbound_arrival_residues_mod_6": [
+      2,
+      3
+    ],
+    "standard_crew_departure_residues_mod_6": [
+      4
+    ],
+    "simultaneous_standard_transfers": 0
+  },
+  "interpretation": "For simultaneous external arrival and staff departure, the frozen model requires prior-slot parking. The physical checker accepts equality. The test uses a synthetic 20-minute tow."
+}

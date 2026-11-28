@@ -1,0 +1,9 @@
+﻿size,epoch,shortage,expected,found,compared,full_wins,lns_wins,ties,excluded,full_cutoffs,lns_cutoffs,F_full_minus_lns_mean,same_F_n,Z_full_minus_lns_mean_same_F,fitted_choice,fitted_choice_tiebreak
+40,first,zero,5,5,5,1,1,3,0,0,0,0.0,5,220.83333327751606,full,True
+40,first,positive,5,5,5,1,4,0,0,0,0,51.0,1,-715520.8333333321,lns,False
+40,middle,zero,5,5,5,1,0,4,0,0,0,0.0,5,-291.6666663233191,full,False
+40,middle,positive,5,5,5,4,1,0,0,0,0,20.0,2,-228470.83333333442,full,False
+80,first,zero,5,5,5,5,0,0,0,0,0,0.0,5,-8354.166666694731,full,False
+80,first,positive,5,5,5,0,5,0,0,0,0,13.0,1,8000.00095000118,lns,False
+80,middle,zero,5,5,5,5,0,0,0,0,0,0.0,5,-3991.6666666872798,full,False
+80,middle,positive,5,5,5,0,5,0,0,0,0,121.0,0,,lns,False

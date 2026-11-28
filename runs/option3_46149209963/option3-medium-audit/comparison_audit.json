@@ -1,0 +1,15 @@
+{
+  "complete": true,
+  "expected_states": 40,
+  "found_states": 40,
+  "selector": {
+    "states": 40,
+    "source_seeds": 40,
+    "vs_full_wins": 14,
+    "vs_full_ties": 24,
+    "vs_full_losses": 2,
+    "vs_lns_wins": 15,
+    "vs_lns_ties": 23,
+    "vs_lns_losses": 2
+  }
+}
