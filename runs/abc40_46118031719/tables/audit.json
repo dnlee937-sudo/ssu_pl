@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "runs": 180,
+  "inputs": 60,
+  "matched_comparisons": 180,
+  "independently_replayed": 180,
+  "versions": {
+    "python": "3.12.14",
+    "numpy": "2.3.5",
+    "scipy": "1.17.0",
+    "highspy": "1.15.1"
+  },
+  "source_sha256": {
+    "instance.py": "05674d667fa262d47308b0414b94f40d6e5d16ca9ec3bc84ceeae975e95ab69c",
+    "construct.py": "4d417359a9809cfefe287fbb9128b9036e694584c0135497a100aaf14a7abadd",
+    "model.py": "0a18415cc8182c8242cc180b7284306788d43c00d32a59955eb50e5954a795eb",
+    "simulate.py": "0299302184276f5070a9c4e3b30e16770a9f735e21a139046b5e51b8fa3f1fe4",
+    "checker.py": "499815e39858e6d2248cf07dceb13fc3b8f631bf454fa1c5433a9fb74f3df72a",
+    "run_main.py": "d005b4bfd8e2e6a1dd3984d99484cd0acc91c1a120c59a9646ab16bdcddbefdf",
+    "experiment_abc.py": "ec4f136288558c7d066dfa77f07f62953a349d85f9caedd3e6c1da03eac44d79"
+  },
+  "worker_git_commit": "dfd2d4a5bfac37b946db3d2ff8d66aa8382c752e",
+  "baseline_sha256": "bba30f6e58010244c99a706a37f7ccc8d6a8be8bd2c34b7cc2c970942ff61d40",
+  "F_order_positive": "second arm has smaller excess; exact integer comparison",
+  "Z_order_positive": "second arm has lower cost; numerical equality tolerance 0.00001 won",
+  "files": {
+    "runs.csv": "315b865983b52aacfd049ee987dfdfae59e31efcb9703ae8341e5cca5e8d5d3a",
+    "pairs.csv": "3d6d0c427cd20868824511becae9cf84f33ea7c128ea8aa771ece5e2354bffd7",
+    "groups.csv": "b9eed0780c2cb213530066d6c9af846858edffc427fd672eed90902f674b79a0",
+    "historical_AC.csv": "4d474688f2f7ffb139af1d0d038cc5253fb4d4590731ec391f609e958fc546e0",
+    "solver_by_arm.csv": "4afa8b26f14c2fa62911373af7e65fc4847929a309726864b11349c70719ad6c",
+    "solver_status.csv": "17281c0f443474fee995c38a8236e109a1dfcd4f8cfacdf7e6df7225abed5805",
+    "replans.csv": "340a154ae0987a65ebc64cb71e059d89ba53f61ed6202422278a8276f209fd4b"
+  }
+}
