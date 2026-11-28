@@ -127,7 +127,7 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def audit_trial(index, source):
+def audit_trial(index, source, lns_budget=LNS_BUDGET, exact_limit=EXACT_LIMIT):
     sid = state_id(index)
     no_state = only(source, f'{sid}.unfilled.json')
     state = only(source, f'{sid}.state.json')
@@ -156,7 +156,9 @@ def audit_trial(index, source):
             raise ValueError(f'{sid}: mislabeled {arm} or mismatched state')
         if abs(result['initial_F']-meta['initial_F']) > F_TOL or abs(result['initial_Z']-meta['initial_Z']) > Z_TOL:
             raise ValueError(f'{sid}: {arm} started from a different objective')
-    for key in ('model_sha256', 'initial_plan_sha256'):
+    if lns['budget_s'] != lns_budget or exact['exact_stage_limit_s'] != exact_limit:
+        raise ValueError(f'{sid}: computational budget differs from the registered design')
+    for key in ('model_sha256', 'initial_plan_sha256', 'solver_version'):
         if not exact.get(key) or exact[key] != lns.get(key):
             raise ValueError(f'{sid}: {key} mismatch')
     row.update(seed=meta['source_seed'], active=meta['size'], initial_F=meta['initial_F'],
