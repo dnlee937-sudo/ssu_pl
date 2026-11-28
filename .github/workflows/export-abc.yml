@@ -1,0 +1,29 @@
+name: export abc40 tables
+on:
+  push:
+    branches: [tools/export-abc-tables]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: results
+          fetch-depth: 1
+      - name: Copy validated tables of run 46118031719 into the results branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DIR=runs/abc40_46118031719
+          mkdir -p "$DIR"
+          gh run download 46118031719 -R "$GITHUB_REPOSITORY" -n abc-validated-tables -D "$DIR/tables"
+          gh run download 46118031719 -R "$GITHUB_REPOSITORY" -n abc-preflight -D "$DIR/preflight"
+          echo "source_run=46118031719 exported_by=$GITHUB_RUN_ID" > "$DIR/EXPORT_INFO.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$DIR"
+          git commit -q -m "export validated abc40 tables from run 46118031719"
+          git push origin HEAD:results
