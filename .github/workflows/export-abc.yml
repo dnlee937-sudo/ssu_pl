@@ -1,4 +1,4 @@
-name: export abc40 tables
+name: export option3 results
 on:
   push:
     branches: [tools/export-abc-tables]
@@ -13,17 +13,18 @@ jobs:
         with:
           ref: results
           fetch-depth: 1
-      - name: Copy validated tables of run 46118031719 into the results branch
+      - name: Copy every artifact of the two Option 3 runs into the results branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          DIR=runs/abc40_46118031719
-          mkdir -p "$DIR"
-          gh run download 46118031719 -R "$GITHUB_REPOSITORY" -n abc-validated-tables -D "$DIR/tables"
-          gh run download 46118031719 -R "$GITHUB_REPOSITORY" -n abc-preflight -D "$DIR/preflight"
-          echo "source_run=46118031719 exported_by=$GITHUB_RUN_ID" > "$DIR/EXPORT_INFO.txt"
+          for RUN in 46148672578 46149209963; do
+            DIR="runs/option3_${RUN}"
+            mkdir -p "$DIR"
+            gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$DIR"
+            gh run view "$RUN" -R "$GITHUB_REPOSITORY" --json headSha,headBranch,createdAt,updatedAt,conclusion > "$DIR/RUN_INFO.json"
+          done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$DIR"
-          git commit -q -m "export validated abc40 tables from run 46118031719"
+          git add runs/option3_46148672578 runs/option3_46149209963
+          git commit -q -m "export Option 3 artifacts of runs 46148672578 and 46149209963"
           git push origin HEAD:results
