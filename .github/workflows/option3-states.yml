@@ -1,0 +1,263 @@
+name: Option 3 matched state comparison
+on:
+  push:
+    branches: [experiments/option3-20261128]
+    paths:
+      - .github/workflows/option3-states.yml
+      - option3_states.py
+      - option3_compare.py
+      - option3_summary.py
+      - option3_small.py
+      - option3_hands.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: option3-compute-20261128
+  cancel-in-progress: false
+env:
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NUMEXPR_NUM_THREADS: '1'
+  PYTHONPATH: .
+  PYTHONUNBUFFERED: '1'
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Verify model correspondence and hand-calculated cases
+        run: |
+          python -m py_compile option3_{states,compare,small,summary,hands}.py
+          mkdir -p evidence
+          python verify_ch3_final.py
+          python -m unittest discover -s tests -p 'test_*.py'
+          python option3_hands.py --output evidence/hands.json
+          cp validation/ch3_final_check.json option3_protocol.md evidence/
+          git rev-parse HEAD > evidence/code_commit.txt
+          python -m pip freeze > evidence/requirements.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: option3-model-validation
+          path: evidence
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+  prepare:
+    needs: preflight
+    name: Freeze ${{ matrix.size }} ${{ matrix.epoch }} ${{ matrix.shortage }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [40, 80]
+        epoch: [first, middle]
+        shortage: [zero, positive]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Freeze five independently preselected inputs
+        env:
+          SIZE: ${{ matrix.size }}
+          EPOCH: ${{ matrix.epoch }}
+          SHORTAGE: ${{ matrix.shortage }}
+        run: |
+          for rep in 1 2 3 4 5; do
+            python option3_states.py --size "$SIZE" --epoch "$EPOCH" --shortage "$SHORTAGE" --rep "$rep" --outdir candidates
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: option3-states-${{ matrix.size }}-${{ matrix.epoch }}-${{ matrix.shortage }}
+          path: candidates
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+  register:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: option3-states-*
+          merge-multiple: true
+          path: states
+      - name: Register the 40 unique frozen problems before either solver runs
+        run: |
+          python - <<'PY'
+          import hashlib, itertools, json
+          from pathlib import Path
+          root = Path('states')
+          expected = list(itertools.product((40,80), ('first','middle'), ('zero','positive'), range(1,6)))
+          problems, rows = set(), []
+          for size, epoch, shortage, rep in expected:
+              name = f'{size}_{epoch}_{shortage}_{rep}.json'
+              path = root/name
+              d = json.loads(path.read_text())
+              m = d['meta']
+              assert (m['actual_size'], m['epoch'], m['shortage'], m['rep']) == (size, epoch, shortage, rep)
+              assert (m['initial_F'] > 0) == (shortage == 'positive')
+              problem = json.dumps([d['instance'], d['trajectory']], sort_keys=True, separators=(',',':')).encode()
+              problem_hash = hashlib.sha256(problem).hexdigest()
+              assert problem_hash not in problems, name
+              problems.add(problem_hash)
+              rows.append(dict(state_id=m['state_id'], source_seed=m['source_seed'], initial_F=m['initial_F'], file_sha256=hashlib.sha256(path.read_bytes()).hexdigest(), problem_hash=problem_hash))
+          assert len(problems) == 40
+          (root/'study-manifest.json').write_text(json.dumps(rows, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: option3-frozen-manifest
+          path: states
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+  medium:
+    needs: register
+    name: Compare ${{ matrix.size }} ${{ matrix.epoch }} ${{ matrix.shortage }} ${{ matrix.rep }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 40
+      matrix:
+        size: [40, 80]
+        epoch: [first, middle]
+        shortage: [zero, positive]
+        rep: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - uses: actions/download-artifact@v4
+        with:
+          name: option3-frozen-manifest
+          path: states
+      - name: Compare methods on the frozen state within independent budgets
+        env:
+          STATE: ${{ matrix.size }}_${{ matrix.epoch }}_${{ matrix.shortage }}_${{ matrix.rep }}
+          REP: ${{ matrix.rep }}
+        run: |
+          mkdir -p result
+          methods=(full lns)
+          if (( REP % 2 == 0 )); then methods=(lns full); fi
+          for method in "${methods[@]}"; do
+            python option3_compare.py --state "states/$STATE.json" --method "$method" --budget 120 --output "result/$STATE.$method.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: option3-medium-${{ matrix.size }}-${{ matrix.epoch }}-${{ matrix.shortage }}-${{ matrix.rep }}
+          path: result
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+  matched_summary:
+    needs: medium
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: option3-medium-*
+          path: matches
+      - run: python option3_summary.py --input matches --output tables/matched
+      - uses: actions/upload-artifact@v4
+        with:
+          name: option3-medium-audit
+          path: tables/matched
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+  small:
+    needs: [preflight, medium]
+    if: always() && needs.preflight.result == 'success' && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      max-parallel: 30
+      matrix:
+        index: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Compare against lexicographic proof attempt
+        env:
+          INDEX: ${{ matrix.index }}
+        run: python option3_small.py worker --index "$INDEX" --out output/small --exact-stage-limit 1800
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: option3-small-${{ matrix.index }}
+          path: output/small
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+  small_summary:
+    needs: small
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: option3-small-*
+          path: small_records
+      - run: python option3_small.py audit --input small_records --out tables/small
+      - uses: actions/upload-artifact@v4
+        with:
+          name: option3-small-audit
+          path: tables/small
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
