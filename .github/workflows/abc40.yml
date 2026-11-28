@@ -1,0 +1,151 @@
+name: 14-day transport-policy comparison
+on:
+  push:
+    branches: [experiments/abc40-20261128]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .
+  PYTHONUNBUFFERED: '1'
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NUMEXPR_NUM_THREADS: '1'
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Verify model equations and regression checks
+        run: |
+          python verify_ch3_final.py
+          for test in tests/test_*.py; do python "$test"; done
+          python -m unittest discover -s tests -p 'test_*.py'
+      - name: Verify all inputs and produce the 40-worker matrix
+        id: plan
+        run: |
+          matrix=$(python run_abc_shard.py --verify-inputs --matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: abc-preflight
+          path: |
+            validation/ch3_final_check.json
+            planned_runs.csv
+            baseline_abc.csv
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+  calculate:
+    name: Worker ${{ matrix.shard }}
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 40
+      matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Check for a checkpoint from an earlier attempt
+        id: previous
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          selector=".artifacts[] | select(.name == \"abc-shard-$SHARD\" and .expired == false) | .id"
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq "$selector")
+          echo "id=$previous" >> "$GITHUB_OUTPUT"
+      - name: Recover this worker's completed arms on a retry
+        if: steps.previous.outputs.id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: abc-shard-${{ matrix.shard }}
+          path: results/abc
+      - name: Record runner and calculate scheduled arms
+        id: compute
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p results/abc
+          {
+            echo "run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT sha=$GITHUB_SHA worker=$SHARD"
+            lscpu
+            python -m pip freeze
+          } > "results/abc/worker-$SHARD-attempt-$GITHUB_RUN_ATTEMPT.txt"
+          python run_abc_shard.py --shard "$SHARD" --outdir results/abc
+      - name: Preserve each completed or failed record
+        if: always() && steps.compute.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: abc-shard-${{ matrix.shard }}
+          path: |
+            results/abc/*.json
+            results/abc/*.failed
+            results/abc/*.txt
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+  collect:
+    needs: [preflight, calculate]
+    if: always() && needs.preflight.result == 'success' && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: abc-shard-*
+          path: downloaded
+      - name: Replay and validate all 180 schedules and generate paired comparisons
+        id: audit
+        run: python aggregate_abc.py --input downloaded --output tables
+      - name: Save verified comparison tables
+        uses: actions/upload-artifact@v4
+        with:
+          name: abc-validated-tables
+          path: tables/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+      - name: Save audit diagnostics after an incomplete or invalid collection
+        if: failure() && steps.audit.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: abc-audit-failure-attempt-${{ github.run_attempt }}
+          path: tables/audit.json
+          if-no-files-found: warn
+          retention-days: 90

@@ -278,6 +278,20 @@ def evaluate(inst, traj, chk, t_obs):
                 eff_dl = v.deadline + max(0, v.approval_at - base)
         returned = v.fault is not None and v.fault['outcome'] == 'return' and v.fault['decision'] < t_obs
         comp = r['completion']
+        # Accumulate waiting through release OR the observation boundary.
+        # Preserve normal waiting incurred before a return changes eligibility.
+        wait_end = min(t_obs, r['exit']) if r['exit'] is not None else t_obs
+        actual_return = returned and v.fault['decision'] <= wait_end
+        if actual_return:
+            if comp is not None and comp <= v.fault['decision']:
+                prior_request = pickup_slot(v, comp)
+                if prior_request is not None:
+                    pick_wait += SLOT_MIN * max(0, min(wait_end, v.fault['decision']) - prior_request)
+            request = collect_slot(v)
+        else:
+            request = pickup_slot(v, comp) if comp is not None and comp <= t_obs else None
+        if request is not None:
+            pick_wait += SLOT_MIN * max(0, wait_end - request)
         # unfinished vehicle-time inside the observation window (holding cost basis)
         if v.tasks:
             st = max(0, v.arrival if v.arrival is not None else 0)
@@ -294,9 +308,6 @@ def evaluate(inst, traj, chk, t_obs):
             late_min += lm; late_cnt += lm > 0; ontime += lm == 0
         if r['exit'] is not None and r['exit'] < t_obs:
             status['released'] += 1
-            ps = pickup_slot(v, comp if comp is not None else 0)
-            if ps is not None:
-                pick_wait += SLOT_MIN * max(0, r['exit'] - ps)
         elif comp is not None and comp <= t_obs:
             status['done_waiting_customer'] += 1
         else:

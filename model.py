@@ -624,6 +624,7 @@ class WindowModel:
         has = info.primal_solution_status == 2   # kSolutionStatusFeasible
         xsol = np.array(h.getSolution().col_value) if has else None
         return dict(status=h.modelStatusToString(st), time=el, x=xsol,
+                    time_limit=st == highspy.HighsModelStatus.kTimeLimit,
                     obj=info.objective_function_value if has else None,
                     bound=info.mip_dual_bound, gap=info.mip_gap)
 

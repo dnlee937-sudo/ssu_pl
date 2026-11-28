@@ -51,11 +51,12 @@ def replay(v, traj_by_v, t0):
 class Rolling:
     def __init__(self, inst, policy='lns', m=1, budget=120.0, window_days=4, t_obs=None,
                  repair_limit=4.0, seed=11, log=None, verbose=False, max_iter=10 ** 6,
-                 carry=False, stage1_limit=40.0):
+                 carry=False, stage1_limit=40.0, record_repairs=False):
         self.inst, self.policy, self.m, self.budget = inst, policy, m, budget
         self.window = window_days * SLOTS_PER_DAY
         self.t_obs = t_obs or inst.horizon
         self.repair_limit = repair_limit
+        self.record_repairs = record_repairs
         self.rng = np.random.default_rng(seed)
         self.traj = dict(modes=[], trips=[], exits=[], rent={}, crew={})
         self.rule = 'edd'
@@ -360,6 +361,8 @@ class Rolling:
         t1 = self.window_end(t0)
         W = self.window_state(t0, t1)
         rec = dict(t0=t0, t1=t1, day=t0 // SLOTS_PER_DAY, n_veh=len(W.vehs))
+        if self.record_repairs:
+            rec['repair_calls'] = []
         M = WindowModel(W, m=self.m, elastic=True)
         rec['stats'] = M.stats()
         base_lo, base_hi = M.lo.copy(), M.hi.copy()
@@ -440,6 +443,11 @@ class Rolling:
                 if tl < 0.5:
                     break
                 r = M.solve(time_limit=tl, start=best, lo=lo, hi=hi)
+                if self.record_repairs:
+                    call = dict(stage=stage, operator=op, status=r['status'],
+                                limit_s=tl, elapsed_s=r['time'], time_limit=r['time_limit'],
+                                has_incumbent=r['x'] is not None, accepted=False)
+                    rec['repair_calls'].append(call)
                 if r['x'] is None:
                     continue
                 cand = M.normalize(r['x'])
@@ -450,6 +458,8 @@ class Rolling:
                     if chk2['ok']:
                         best, best_val = cand.copy(), val
                         acc += 1; op_acc[op] += 1
+                        if self.record_repairs:
+                            call['accepted'] = True
                         hist.append((round(time.perf_counter() - t_start, 2), val[0], val[1]))
                     else:
                         rec['rejected_by_check'] = rec.get('rejected_by_check', 0) + 1
