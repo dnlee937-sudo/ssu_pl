@@ -1,0 +1,154 @@
+name: Plan 3 same-state and 14-day comparison
+# Starts only when this code is pushed to the branch experiments/plan3-run (or dispatched by hand).
+on:
+  push:
+    branches: [experiments/plan3-run]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .
+  PYTHONUNBUFFERED: '1'
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NUMEXPR_NUM_THREADS: '1'
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Model equations, regression checks and the cut-down pipeline
+        run: |
+          python verify_ch3_final.py
+          for test in tests/test_*.py; do python "$test"; done
+          python smoke_p3.py
+      - name: Freeze the plan and produce the 40-worker matrix
+        id: plan
+        run: |
+          python run_p3_shard.py --list > planned_p3.txt
+          echo "matrix=$(python run_p3_shard.py --matrix)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p3-preflight
+          path: planned_p3.txt
+          if-no-files-found: error
+          retention-days: 90
+
+  calculate:
+    name: Worker ${{ matrix.shard }}
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 40
+      matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Check for a checkpoint from an earlier attempt
+        id: previous
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          selector=".artifacts[] | select(.name == \"p3-shard-$SHARD\" and .expired == false) | .id"
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq "$selector")
+          echo "id=$previous" >> "$GITHUB_OUTPUT"
+      - name: Recover this worker's completed runs on a retry
+        if: steps.previous.outputs.id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: p3-shard-${{ matrix.shard }}
+          path: results/p3
+      - name: Record runner and calculate
+        id: compute
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p results/p3
+          {
+            echo "run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT sha=$GITHUB_SHA worker=$SHARD"
+            lscpu
+            python -m pip freeze
+          } > "results/p3/worker-$SHARD-attempt-$GITHUB_RUN_ATTEMPT.txt"
+          python run_p3_shard.py --shard "$SHARD" --outdir results/p3
+      - name: Preserve each completed or failed record
+        if: always() && steps.compute.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p3-shard-${{ matrix.shard }}
+          path: |
+            results/p3/*.json
+            results/p3/*.txt
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
+
+  collect:
+    needs: [preflight, calculate]
+    if: always() && needs.preflight.result == 'success' && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: p3-shard-*
+          path: downloaded
+      - name: Replay and validate every schedule, then build the comparison tables
+        id: audit
+        run: python aggregate_p3.py --input downloaded --output tables
+      - name: Save tables as an artifact (also after a failed audit)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p3-tables
+          path: tables/
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Store the tables on the results branch
+        if: always()
+        run: |
+          cp -r tables /tmp/p3tables
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --depth=1 origin results
+          git checkout -q FETCH_HEAD
+          DIR="runs/plan3_${GITHUB_RUN_ID}_a${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$DIR" && cp -r /tmp/p3tables "$DIR/tables"
+          echo "run=${GITHUB_RUN_ID} attempt=${GITHUB_RUN_ATTEMPT} sha=${GITHUB_SHA} audit=${{ steps.audit.outcome }}" > "$DIR/RUN_INFO.txt"
+          git add "$DIR"
+          git commit -q -m "plan 3 tables of run ${GITHUB_RUN_ID} (audit ${{ steps.audit.outcome }})"
+          git push origin HEAD:results

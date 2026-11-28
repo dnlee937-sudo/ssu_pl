@@ -472,6 +472,37 @@ class Rolling:
             rec['stage1_F'], rec['stage1_iter'], rec['stage1_s'] = best_val[0], it, time.perf_counter() - t_start
             M.set_stage(2, best_val[0])       # stage 2: minimise Z subject to F <= F*
             lns(2, ['random', 'cost', 'related', 'trip'], deadline - 6)
+        elif self.policy == 'milp' and freeable:
+            # Direct solve of the whole window model: same start, bounds, budget and acceptance test as LNS.
+            def direct(stage, t_stop):
+                nonlocal best, best_val
+                tl = t_stop - time.perf_counter()
+                if tl < 0.5:
+                    return dict(skipped=True)
+                r = M.solve(time_limit=tl, start=best, lo=base_lo, hi=base_hi)
+                info = dict(status=r['status'], time_limit=bool(r['time_limit']), limit_s=tl, elapsed_s=r['time'],
+                            obj=r['obj'], bound=r['bound'], gap=r['gap'], has_incumbent=r['x'] is not None,
+                            accepted=False)
+                if r['x'] is not None:
+                    cand = M.normalize(r['x'])
+                    val = (M.F(cand), M.Z(cand))
+                    info['F'], info['Z'] = val
+                    ok = val[0] < best_val[0] - 1e-6 if stage == 1 else self.better(val, best_val)
+                    if ok:
+                        chk2, _ = self.plan_check(M, cand, t0, t1)
+                        if chk2['ok']:
+                            best, best_val = cand.copy(), val
+                            info['accepted'] = True
+                            hist.append((round(time.perf_counter() - t_start, 2), val[0], val[1]))
+                        else:
+                            rec['rejected_by_check'] = rec.get('rejected_by_check', 0) + 1
+                return info
+            if best_val[0] > 1e-6:
+                M.set_stage(1)
+                rec['milp_stage1'] = direct(1, min(deadline - 6, t_start + self.stage1_limit))
+            rec['stage1_F'], rec['stage1_s'] = best_val[0], time.perf_counter() - t_start
+            M.set_stage(2, best_val[0])
+            rec['milp_stage2'] = direct(2, deadline - 6)
         rec['op_use'] = dict(op_use); rec['op_acc'] = dict(op_acc)
         rec['lns_iter'] = it; rec['lns_acc'] = acc
         rec['final_F'], rec['final_obj'] = best_val
