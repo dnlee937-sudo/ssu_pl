@@ -461,10 +461,18 @@ class Rolling:
                         if self.record_repairs:
                             call['accepted'] = True
                         hist.append((round(time.perf_counter() - t_start, 2), val[0], val[1]))
+                        if hasattr(self, 'publish_search_checkpoint'):
+                            counts = dict(lns_iter=it, lns_acc=acc, op_use=dict(op_use), op_acc=dict(op_acc))
+                            self.publish_search_checkpoint(M, best, rec, t_next, counts)
                     else:
                         rec['rejected_by_check'] = rec.get('rejected_by_check', 0) + 1
 
-        if self.policy == 'lns' and freeable:
+        # New experimental policies select from the checked common seed and current window.
+        method = self.policy
+        if hasattr(self, 'choose_epoch_solver'):
+            method, best = self.choose_epoch_solver(M, best, base_lo, rec, t_next)
+            best_val = (M.F(best), M.Z(best))
+        if method == 'lns' and freeable:
             if best_val[0] > 1e-6:            # stage 1: minimise the excess waiting F
                 M.set_stage(1)
                 lns(1, ['random', 'overflow', 'related', 'trip'],

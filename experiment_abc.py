@@ -86,6 +86,12 @@ def run(daily, cond, seed, arm, *, obs_days=OBS_DAYS, budget=BUDGET):
     policy = 'init' if arm == 'A' else 'lns'
     model = Rolling(inst, policy=policy, m=1, budget=budget, seed=LNS_SEED, t_obs=obs_days*SLOTS_PER_DAY,
                     repair_limit=REPAIR_SECONDS, verbose=True, record_repairs=True)
+    return run_model(model, daily, cond, seed, arm, obs_days, budget)
+
+
+def run_model(model, daily, cond, seed, arm, obs_days, budget):
+    """Execute this rolling policy and serialize its checked history and common inputs."""
+    inst, policy = model.inst, model.policy
     fingerprint = vehicle_fingerprint(inst)
     started = time.monotonic()
     result = dict(schema_version=1, name=f'd{daily}_{cond}_s{seed}_{arm}', daily=daily, cond=cond,

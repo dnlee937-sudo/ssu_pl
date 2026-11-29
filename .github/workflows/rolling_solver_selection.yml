@@ -1,0 +1,262 @@
+name: 14-day rolling solver selection
+
+on:
+  push:
+    branches: [experiments/rolling-solver-selection-20261129]
+    paths:
+      - .github/workflows/rolling_solver_selection.yml
+      - 'rolling_selection_*'
+      - 'sw_engine.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rolling-solver-selection-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NUMEXPR_NUM_THREADS: '1'
+  PYTHONPATH: .
+  PYTHONUNBUFFERED: '1'
+
+jobs:
+  preflight:
+    name: Check source and environment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - name: Install experiment dependencies
+        run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Validate model and study interfaces
+        run: |
+          test -s rolling_selection_protocol.md
+          python -m py_compile sw_engine.py rolling_selection_study.py rolling_selection_audit.py
+          python rolling_selection_study.py worker --help
+          python rolling_selection_audit.py --help
+          python verify_ch3_final.py
+          python -m unittest discover -s tests -p 'test_*.py'
+      - name: Record source and environment
+        run: |
+          mkdir -p environment
+          git rev-parse HEAD > environment/code_commit.txt
+          python -VV > environment/python.txt
+          python -m pip freeze > environment/requirements.txt
+          cp validation/ch3_final_check.json rolling_selection_protocol.md environment/
+          python rolling_selection_study.py manifest --out environment/input_manifest.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selection-preflight
+          path: environment
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  pilot:
+    name: Pilot worker ${{ matrix.shard }}
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 40
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+    env:
+      PHASE: pilot
+      SHARD: ${{ matrix.shard }}
+      CHECKPOINT: selection-pilot-shard-${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - name: Install experiment dependencies
+        run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Locate completed records from this run on a retry
+        if: github.run_attempt != '1'
+        id: checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"$CHECKPOINT\" and .expired == false) | .id")
+          echo "id=$artifact" >> "$GITHUB_OUTPUT"
+      - name: Restore successful records from the same shard
+        if: steps.checkpoint.outputs.id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.CHECKPOINT }}
+          path: records
+      - name: Calculate assigned 14-day trajectories
+        id: worker
+        run: python rolling_selection_study.py worker --phase "$PHASE" --shard "$SHARD" --out records
+      - name: Retain completed trajectories
+        if: always() && steps.worker.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.CHECKPOINT }}
+          path: records/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  pilot_audit:
+    name: Audit pilot before expansion
+    needs: pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - name: Install experiment dependencies
+        run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Download shard records
+        uses: actions/download-artifact@v4
+        with:
+          pattern: selection-pilot-shard-*
+          path: inputs
+      - name: Independently audit and aggregate trajectories
+        run: python rolling_selection_audit.py --input inputs --output tables --stage pilot
+      - name: Log matched aggregate results
+        run: |
+          python - <<'PY'
+          import csv
+          import json
+          from pathlib import Path
+          root = Path("tables")
+          print((root / "audit.json").read_text())
+          for name in ("arms", "groups", "solver_decisions"):
+              with (root / (name + ".csv")).open(encoding="utf-8-sig", newline="") as f:
+                  overall = [r for r in csv.DictReader(f) if r["condition"] == "all" and r["daily"] == "all"]
+              print(name, json.dumps(overall, ensure_ascii=False))
+          PY
+      - name: Archive tables and verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selection-pilot-audit
+          path: tables/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  main:
+    name: Main worker ${{ matrix.shard }}
+    needs: pilot_audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 40
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+    env:
+      PHASE: main
+      SHARD: ${{ matrix.shard }}
+      CHECKPOINT: selection-main-shard-${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - name: Install experiment dependencies
+        run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Locate completed records from this run on a retry
+        if: github.run_attempt != '1'
+        id: checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"$CHECKPOINT\" and .expired == false) | .id")
+          echo "id=$artifact" >> "$GITHUB_OUTPUT"
+      - name: Restore successful records from the same shard
+        if: steps.checkpoint.outputs.id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.CHECKPOINT }}
+          path: records
+      - name: Calculate assigned 14-day trajectories
+        id: worker
+        run: python rolling_selection_study.py worker --phase "$PHASE" --shard "$SHARD" --out records
+      - name: Retain completed trajectories
+        if: always() && steps.worker.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.CHECKPOINT }}
+          path: records/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  full_audit:
+    name: Audit all 80 inputs
+    needs: main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+          cache: pip
+          cache-dependency-path: requirements_abc.txt
+      - name: Install experiment dependencies
+        run: "python -m pip install --only-binary=:all: -r requirements_abc.txt"
+      - name: Download shard records
+        uses: actions/download-artifact@v4
+        with:
+          pattern: selection-*-shard-*
+          path: inputs
+      - name: Independently audit and aggregate trajectories
+        run: python rolling_selection_audit.py --input inputs --output tables --stage full
+      - name: Log matched aggregate results
+        run: |
+          python - <<'PY'
+          import csv
+          import json
+          from pathlib import Path
+          root = Path("tables")
+          print((root / "audit.json").read_text())
+          for name in ("arms", "groups", "solver_decisions"):
+              with (root / (name + ".csv")).open(encoding="utf-8-sig", newline="") as f:
+                  overall = [r for r in csv.DictReader(f) if r["condition"] == "all" and r["daily"] == "all"]
+              print(name, json.dumps(overall, ensure_ascii=False))
+          PY
+      - name: Archive tables and verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selection-full-audit
+          path: tables/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90

@@ -122,6 +122,11 @@ def full_solution(rolling, t0, cp, exact_limit):
             break
     if cp.best is None:
         raise ValueError('No independently checked common initial plan')
+    full_stages(rolling, t0, t1, model, lo, cp, exact_limit)
+
+
+def full_stages(rolling, t0, t1, model, lo, cp, exact_limit=None):
+    """Optimize both objectives from an already checked seed in the same timed window."""
     for stage in (1, 2):
         fcap = cp.record['F'] if stage == 2 else None
         if stage == 1 and cp.record['F'] <= 1e-6:
